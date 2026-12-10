@@ -9,6 +9,9 @@
 #define W_ANCHO 600 
 #define W_ALTO 800 
 
+//ARREGLOS PARA LOS ALIENS
+#define GREEN 100
+#define YELLOW 80
 
 //ESTADOS TEMPORIZADORES DE LA NAVE PARA SU ANIMACION
 //Escudo
@@ -66,6 +69,7 @@ typedef struct bala{
 //DATOS ALIEN VERDE 
 typedef struct verde{
 	int vida;
+	bool activo;
 	//Coordenadas de posicion
 	float x;
 	float y;
@@ -162,6 +166,19 @@ typedef struct audio{
     Sound risa_jefe;
 }Audio;
 
+//Nodos pa lista
+typedef struct estadistica{
+	char alien[40];
+	int eliminaciones;
+	struct estadisticas *next;
+}Estadistica;
+
+//Nodos pa pila 
+typedef struct historial{
+	char alien[40];
+	struct historial *next;
+}Historial;
+
 //Texturas y dimensiones
 Texturas cargar_texturas();
 void liberar_texturas(Texturas *t);
@@ -203,18 +220,42 @@ void mover_balas(Bala balas[], float dt);
 void disparo_doble(Nave *p, Bala balas[],Texturas *t, //Disparo de la nave
                    Audio *audio, float dt);
 void dibujar_balas(Bala balas[],Texturas *t); 
+
 //Funcion del escudo 
 void usar_escudo(Nave *player, float dt);
 
 //FUNCIONES PRINCIPALES DEL JUEGO
+//Funciones de jugabilidad
 void start_game();
-void menu();
 void pelea_aliens();
 void pelea_jefe();
+
+//Interfaces
+void menu(Nave *player, Texturas *t, Audio *a);
 void game_over();
+void pausa();
+//Funciones de la interfaz pausa y de Game Over
+void show_estadisticas(Estadistica *stat, Audio *a);
+
+//Cinematicas
 void cinematica_1();
 void cinematica_2();
 void cinematica_3();
+
+//Funciones para lista de estadisticas
+Estadistica *crear_estadisticas();
+void sumar_estadistica(Estadistica *head, char *tipo);
+void free_estadistica(Estadistica **head);
+
+//Funciones para pila de historial
+Historial *crear_historial();
+void push_historial(Historial **tope, char *nombre);
+void pop_historial(Historial **tope, char *destino, int tamano);
+void free_historial(Historial **tope);
+//Funcion mixta, para la lista y la pila
+void registrar_eliminacion(Estadistica *stat, Historial *registro);
+
+
 
 int main(int argc, char const *argv[]){
 	InitWindow(W_ANCHO,W_ALTO, "Proyecto Dead Space");
@@ -646,13 +687,96 @@ Rectangle hitbox_amarillo(Amarillo *alien) {
 
 void colisiones(Nave *player, Verde *verde, Amarillo *amarillo,
                          Bala balas[], Audio *audio){
+	//Verifica si el arreglo de balas existe, de no ser el caso retornamos
+	if (balas == NULL) return;
 	
+	//Obtenemos la hitbox de la nave
+    Rectangle r_nave = hitbox_nave(player);
+    //
+    Vector2 centro_escudo = { 0.0f, 0.0f };
+    if (player != NULL) {
+        centro_escudo.x = player->x + player->ancho * 0.5f;
+        centro_escudo.y = player->y + player->alto * 0.5f;
+    }
+
+    //Recorrido del arreglo de balas
+    for (int i = 0; i < BALAS; i++) {
+        //Si la bala no esta activa la saltamos
+        if (!balas[i].activo) continue;
+        //Obtenemos la hitbox de la bala
+        Rectangle r_bala = { balas[i].x, balas[i].y, balas[i].ancho, balas[i].alto };
+        //SI LA BALA ES DE LA NAVE CHECAMOS COLISIONES
+//-----------------------------------------------------------------------        
+        if (balas[i].nave) {
+            //Colision bala contra alien verde
+            if (verde != NULL && verde->activo &&verde->vida > 0) {
+            	//Sacamos la hitbox del alien verde
+                Rectangle r_verde = hitbox_verde(verde);
+                //Si hubo colision con el alien verde
+                if (CheckCollisionRecs(r_bala, r_verde)) {
+                    balas[i].activo = false; //Descativamos la bala
+                    verde->vida--; //Le restamos la vida
+                    //Vemos si su vida llego a su fin lo desactivamos
+                    if (verde->vida <= 0) {
+                    	verde->vida = 0;
+                    	verde->activo = false; 
+                    	} 
+                    //Ejecutamos audio si esta disponible
+                    if (audio != NULL) PlaySound(audio->impacto_disparo);
+                    continue;
+                }
+            }
+
+            //Colision bala contra alien amarillo
+            if (amarillo != NULL && amarillo->activo && amarillo->vida > 0) {
+                //Sacamos la hitbox del alien amarillo
+                Rectangle r_amarillo = hitbox_amarillo(amarillo);
+                //Si hubo colision 
+                if (CheckCollisionRecs(r_bala, r_amarillo)) {
+                    balas[i].activo = false; //Descativamos bala
+                    amarillo->vida--; //Restamos vida 
+                    //Si su vida llego a su fin la desactivamos
+                    if (amarillo->vida <= 0) {
+                        amarillo->vida = 0;
+                        amarillo->activo = false;
+                    }
+                    if (audio != NULL) PlaySound(audio->impacto_disparo);
+                    continue;
+                }
+            }
+//-----------------------------------------------------------------------
+        //SI ES DE LA BALA ENEMIGA
+        } else {
+            
+            if (player != NULL && player->vida > 0) {
+                //Si hubo colision con el escudo activo
+                if (escudo && CheckCollisionCircleRec(centro_escudo, RADIO, r_bala)) {
+           //Desactivamos la bala y ejecutamos sonido de colision
+                    balas[i].activo = false; 
+                    if (audio != NULL) PlaySound(audio->impacto_disparo);
+                    continue;
+                }
+                //Si hubo colision sin escudo
+                if (!escudo && CheckCollisionRecs(r_bala, r_nave)) {
+                    balas[i].activo = false; //Desactivamos la bala
+                    int dano = (amarillo != NULL) ? amarillo->disparo : 1;
+                    player->vida -= dano; //Le restamos el daño recibido
+                    if (player->vida < 0) player->vida = 0;
+                    //Emitimos sonido de impacto
+                    if (audio != NULL) PlaySound(audio->impacto_disparo);
+                    continue;
+                }
+            }
+        }
+    }
 }
+
 
 void spawn_verde(Verde *alien, int dir_x, float vel, float paso_y){
 	//Si no existe el struct aun retornamos
 	if (alien == NULL) return;
-	//Definimos vida
+	//Definimos vida y lo activamis
+	alien->activo = true;
     alien->vida = 1;
     //Donde empieza y como se desplaza
     alien->y = 0.0f;
@@ -698,6 +822,56 @@ void spawn_amarillo(Amarillo *alien, int dir_x, float vel,float vel_bala,
     alien->t_disparo = 0.0f;
     //Daño del disparo
     alien->disparo = dano_disparo;
+}
+
+void generador(Verde verdes[], Amarillo amarillos[], float ancho_verde,
+               float alto_verde, float ancho_amarillo, float alto_amarillo,
+               float dt){
+	//Temporizadores
+	static float t_verde = 0.0f;
+	static float t_amarillo = 0.0f;
+	//Variables para saber de que lado salen los enemigos
+	static int lado_verde = 1;
+	static int lado_amarillo = -1;
+
+	t_verde += dt;
+	t_amarillo += dt;
+	//Si ya paso el tiempo para generar un alien verde, lo spawneamos
+	if (t_verde >= 0.7f && verdes != NULL) {
+		//Recorremos lista de aliens verdes
+		for (int i = 0; i < GREEN; i++) {
+			//Si el alien no esta activo o su vida llego a cero
+			if (!verdes[i].activo || verdes[i].vida <= 0) {
+				t_verde = 0.0f; //Reiniciamos el tiempo de spawn
+				//Definimos dimensiones
+				verdes[i].ancho = ancho_verde;
+				verdes[i].alto = alto_verde;
+				//Llamamos la funcion para spawnearlo
+				spawn_verde(&verdes[i], lado_verde, 130.0f, alto_verde);
+				//Cambiamos el lado a izquierda/derecha
+				lado_verde = -lado_verde;
+				break;
+			}
+		}
+	}
+	//Si ya paso el tiempo para generar el alien amarillo, lo creamos
+	if (t_amarillo >= 3.0f && amarillos != NULL) {
+		//Recorremos lista de aliens amarillos
+		for (int i = 0; i < YELLOW; i++) {
+//Si el en ese contenedor el alien no esta activo o el alien no tiene vida
+			if (!amarillos[i].activo || amarillos[i].vida <= 0) {
+				t_amarillo = 0.0f; //Reiniciamoa el temporizador
+				//Asignamos dimensiones
+				amarillos[i].ancho = ancho_amarillo;
+				amarillos[i].alto = alto_amarillo;
+				//Spawneamos alien amarillo
+				spawn_amarillo(&amarillos[i], lado_amarillo, 95.0f, 280.0f, 1.5f, 1);
+				//Cambiamos el lado que aparecerá el proximo alien
+				lado_amarillo = -lado_amarillo; 
+				break;
+			}
+		}
+	}
 }
 
 void mover_verde(Verde *alien, Nave *player, int dano_nave, float dt){
@@ -770,4 +944,263 @@ void mover_amarillo(Amarillo *alien, Bala balas[], Texturas *t, float dt){
         crear_bala(balas, bx, by, 1.0f, alien->vel_disparo, w, h);
         alien->disparo++;
     }
+}
+
+void pelea_aliens(Nave *player, Texturas *t, Audio *a){
+	if (player == NULL || t == NULL) return;
+
+	player->vida = 5;
+	player->movimiento = 300.0f;
+	player->x = (W_ANCHO - player->ancho) * 0.5f;
+	player->y = W_ALTO - player->alto - 20.0f;
+
+	Verde verdes[VERDES] = {0};
+	Amarillo amarillos[AMARILLOS] = {0};
+	Bala balas[BALAS] = {0};
+
+	float ancho_verde = t->verde_1.width * 0.08f;
+	float alto_verde = t->verde_1.height * 0.08f;
+	float ancho_amarillo = t->amarillo_1.width * 0.08f;
+	float alto_amarillo = t->amarillo_1.height * 0.08f;
+
+	while (!WindowShouldClose()) {
+		float dt = GetFrameTime();
+
+		generador(verdes, amarillos, ancho_verde, alto_verde,
+		          ancho_amarillo, alto_amarillo, dt);
+
+		mover_nave(player, dt);
+		usar_escudo(player, dt);
+		disparo_doble(player, balas, t, a, dt);
+		mover_balas(balas, dt);
+
+		for (int i = 0; i < VERDES; i++) {
+			mover_verde(&verdes[i], player, 1, dt);
+		}
+		for (int i = 0; i < AMARILLOS; i++) {
+			mover_amarillo(&amarillos[i], balas, t, dt);
+		}
+
+		colisiones(player, verdes, amarillos, balas, a);
+
+		BeginDrawing();
+		ClearBackground(BLACK);
+
+		if (t->fondo_azul.id > 0) {
+			Rectangle src_fondo = { 0.0f, 0.0f, (float)t->fondo_azul.width,
+			                        (float)t->fondo_azul.height };
+			Rectangle dst_fondo = { 0.0f, 0.0f, (float)W_ANCHO, (float)W_ALTO };
+			DrawTexturePro(t->fondo_azul, src_fondo, dst_fondo,
+			               (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+		}
+
+		for (int i = 0; i < VERDES; i++) {
+			if (verde.activo && verdes[i].vida > 0) {
+				Texture2D spr_v = animar_verde(t, dt);
+				Rectangle src_v = { 0.0f, 0.0f, (float)spr_v.width, (float)spr_v.height };
+				Rectangle dst_v = { verdes[i].x, verdes[i].y, verdes[i].ancho, verdes[i].alto };
+				DrawTexturePro(spr_v, src_v, dst_v, (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+			}
+		}
+
+		for (int i = 0; i < AMARILLOS; i++) {
+			if (amarillos[i].activo && amarillos[i].vida > 0) {
+				Texture2D spr_a = animar_amarillo(t, dt);
+				Rectangle src_a = { 0.0f, 0.0f, (float)spr_a.width, (float)spr_a.height };
+				Rectangle dst_a = { amarillos[i].x, amarillos[i].y, amarillos[i].ancho, amarillos[i].alto };
+				DrawTexturePro(spr_a, src_a, dst_a, (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+			}
+		}
+
+		dibujar_balas(balas, t);
+
+		Texture2D spr_nave = animar_nave(t, player, dt);
+		if (spr_nave.id > 0) {
+			Rectangle src_n = { 0.0f, 0.0f, (float)spr_nave.width, (float)spr_nave.height };
+			Rectangle dst_n = { player->x, player->y, player->ancho, player->alto };
+			DrawTexturePro(spr_nave, src_n, dst_n, (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+		}
+
+		if (escudo && player->vida > 0) {
+			DrawCircleLines((int)(player->x + player->ancho * 0.5f),
+			                (int)(player->y + player->alto * 0.5f),
+			                RADIO, SKYBLUE);
+		}
+
+		EndDrawing();
+	}
+}
+
+void menu(Nave *player, Texturas *t, Audio *a) {
+    int seleccion = 0; // 0 = Cinematica, 1 = Juego directo, 2 = Salir
+    char *opciones[3] = {
+        "1- INICIAR CINEMATICA E HISTORIA",
+        "2- JUGAR PARTIDA DIRECTA",
+        "3- SALIR"
+    };
+    //Si esta cargado el struct de musica
+    if (a != NULL) {
+    	//Reproducimos musica de fondo en bucle 
+        a->musica_fondo.looping = true;
+        PlayMusicStream(a->musica_fondo);
+    }
+    //Ciclo para que permanezca el menu y la musica de fondo
+    while (!WindowShouldClose()) {
+//La funcion Stream es necesario para que la musica se repita sin cortes
+        if (a != NULL) UpdateMusicStream(a->musica_fondo);
+
+        //Navegacion con flechas y teclas W y S
+        if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) 
+//Al poner modulo se regresará a la primera opcion una vez que pase la ultima
+        	seleccion = (seleccion + 1) % 3;
+        if (IsKeyPressed(KEY_UP)   || IsKeyPressed(KEY_W)) 
+//Al sumarle 2 emula un tipo retrocedo (Muy padre eso)
+        	seleccion = (seleccion + 2) % 3;
+
+        //Tambien por si usa directamente numeros 1, 2 y 3
+        if (IsKeyPressed(KEY_ONE))   seleccion = 0;
+        if (IsKeyPressed(KEY_TWO))   seleccion = 1;
+        if (IsKeyPressed(KEY_THREE)) seleccion = 2;
+
+        //Si se selecciona la opcion usando enter
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
+//Detenemos la musica de fondo y hacemos la opcion escogida
+            if (a != NULL) StopMusicStream(a->musica_fondo);
+            if (seleccion == 0) cinematica_1();
+            else if (seleccion == 1) pelea_aliens(player, t, a);
+            else break; //Si no fue la opcion 1 o 2 entonces salimos
+        }
+        //DIBUJADO DE LA PANTALLA
+        BeginDrawing(); //Empieza dibujado
+        ClearBackground(BLACK); //Limpia y dibuja la pantalla en negro
+
+        // Titulo en rojo con ligera sombra retro (quedo mamalon)
+        DrawText("DEAD SPACE", 94, 154, 60, MAROON);
+        //Los colores MAROON, RED, RAYWHITE, y YELLOW vienen de Raylib
+        DrawText("DEAD SPACE", 90, 150, 60, RED);
+
+        //Dibujamos las 3 opciones en el menú 
+        for (int i = 0; i < 3; i++) {
+        	//Si el color esta seleccionado lo marcamos 
+            Color c = (i == sel) ? YELLOW : RAYWHITE;
+            DrawText(opciones[i], 110, 350 + i * 70, 24, c);
+//DrawText(texto,x,y,tamaño,color) en y lo multiplicamos con i*70
+//Para que cada texto aparezca 70 pixeles más abajo
+        }
+        //Terminamos dibujado
+        EndDrawing();
+    }
+    //Detenemos la musica de fondo por si no se detuvo antes
+    if (a != NULL) StopMusicStream(a->musica_fondo);
+}
+
+Estadistica *crear_estadisticas(){
+	char *tipos[3] = {"Alien Verde", "Alien Amarillo", "Alien Jefe"};
+    Estadistica *head = NULL;
+    Estadistica *actual = NULL;
+
+    //Ciclo para crear la lista
+    for (int i = 0; i < 3; i++) {
+        //Asignamos memoria al nuevo nodo
+        Estadistica *newNode = (Estadistica*)malloc(sizeof(Estadistica));
+        if (newNode == NULL) continue;
+        //Copiamos el texto del tipo de alien al nodo
+        strncpy(nuevo->alien, tipos[i], sizeof(newNode->alien) - 1);
+        //Agregamos caracter especial y terminamos de inicializar
+        newNode->alien[sizeof(newNode->alien) - 1] = '\0';
+        newNode->eliminaciones = 0;
+        newNode->next = NULL;
+        //Si
+        if (head == NULL) {
+            head = newNode;
+            actual = newNode;
+        } else {
+            actual->next = newNode;
+            actual = newNode;
+        }
+    }
+    return head;
+}
+
+void sumar_estadistica(Estadistica *head, char *tipo){
+	//Si no esta inicializada la lista retornamos
+	if (head == NULL || tipo == NULL) return;
+    //Creamos una variable auxiliar
+    Estadistica *aux = head;
+    //Recorrido para encontrar el nodo que coincida el tipo
+    while (aux != NULL) {
+        if (strcmp(aux->alien, tipo) == 0) {
+//Cuando este coincida, incrementamos el numero de eliminaciones 
+            aux->eliminaciones++;
+            return;
+        }
+        //Si no es, vamos al siguiente
+        aux = aux->next;
+    }
+}
+
+void free_estadistica(Estadistica **head){
+	//Si la lista ya esta vacia, retornamos
+	if (head == NULL) return;
+	//Creamos variable auxilia
+    Estadistica *aux = *head;
+    //Ciclo para movernos en la lista e ir liberando nodos
+    while (aux != NULL) {
+        Estadistica *sig = aux->next;
+        free(aux);
+        aux = sig;
+    }
+    *head = NULL;
+}
+
+//Inicia la pila con NULL
+Historial *crear_historial() {
+    return NULL;
+}
+
+void push_historial(Historial **tope, char *nombre) {
+    //Si no se inicializo la pila, retornamos
+    if (tope == NULL || nombre == NULL) return;
+    //Creamos un espacio de memoria
+    Historial *newNode = (Historial*)malloc(sizeof(Historial));
+    //Si no se pudo crear el espacio de memoria, retornamos
+    if (newNode == NULL) return;
+
+    //Pasamos los datos al nodo
+    strncpy(newNode->alien, nombre, sizeof(newNode->alien) - 1);
+    newNode->alien[sizeof(newNode->alien) - 1] = '\0';
+    newNode->next = *tope;
+    *tope = newNode;
+}
+
+
+void pop_historial(Historial **tope, char *destino, int tamano) {
+    //Si la pila esta vacia, retornamos
+    if (tope == NULL || *tope == NULL) return;
+    //Creamos variable auxiliar que apunte al tope de la pila
+    Historial *temp = *tope;
+    //Si el destino es diferente de null y hay tamaño registrado
+    if (destino != NULL && tamano > 0) {
+    	//Vaciamos los datos del tope
+        strncpy(destino, temp->alien, tamano - 1);
+        destino[tamano - 1] = '\0';
+    }
+    //Designamos nuevo tope
+    *tope = temp->next;
+    free(temp);
+}
+
+void free_historial(Historial **tope) {
+    //Vemos si la pila ya esta vacia
+    if (tope == NULL) return;
+    //Si no, vaciamos la pila con puros pop
+    while (*tope != NULL) {
+        pop_historial(tope, NULL, 0);
+    }
+}
+
+void registrar_eliminacion(Estadistica *stat, Historial **registro, char *tipo_alien) {
+    //Agregamos la eliminacion a la lista de estadisticas y al historial
+    sumar_estadistica(stat, tipo_alien);
+    push_historial(registro, tipo_alien);
 }
